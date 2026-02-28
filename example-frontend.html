@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RAG Q&A Demo</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            max-width: 800px;
+            width: 100%;
+            padding: 40px;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 2em;
+        }
+
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 0.9em;
+        }
+
+        .input-group {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        input {
+            flex: 1;
+            padding: 15px 20px;
+            border: 2px solid #e0e0e0;
+            border-radius: 10px;
+            font-size: 16px;
+            transition: border-color 0.3s;
+        }
+
+        input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        button {
+            padding: 15px 30px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        button:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 20px;
+            color: #667eea;
+            font-weight: 600;
+        }
+
+        .spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #667eea;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 10px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .answer-section {
+            margin-top: 30px;
+            padding: 20px;
+            background: #f8f9fa;
+            border-radius: 10px;
+            border-left: 4px solid #667eea;
+        }
+
+        .answer-section h2 {
+            color: #333;
+            margin-bottom: 15px;
+            font-size: 1.3em;
+        }
+
+        .answer-text {
+            color: #444;
+            line-height: 1.8;
+            margin-bottom: 20px;
+            white-space: pre-wrap;
+        }
+
+        .sources {
+            margin-top: 20px;
+        }
+
+        .sources h3 {
+            color: #555;
+            margin-bottom: 10px;
+            font-size: 1.1em;
+        }
+
+        .source-item {
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 10px;
+            border-left: 3px solid #764ba2;
+        }
+
+        .similarity-score {
+            display: inline-block;
+            background: #667eea;
+            color: white;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 0.85em;
+            font-weight: 600;
+            margin-bottom: 8px;
+        }
+
+        .source-text {
+            color: #666;
+            font-size: 0.9em;
+            line-height: 1.6;
+        }
+
+        .metadata {
+            margin-top: 15px;
+            padding: 10px;
+            background: #e8eaf6;
+            border-radius: 6px;
+            font-size: 0.85em;
+            color: #666;
+        }
+
+        .error {
+            background: #fee;
+            border-left-color: #f44336;
+            color: #c62828;
+        }
+
+        .status {
+            display: inline-block;
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-size: 0.85em;
+            font-weight: 600;
+            margin-bottom: 20px;
+        }
+
+        .status.online {
+            background: #e8f5e9;
+            color: #2e7d32;
+        }
+
+        .status.offline {
+            background: #ffebee;
+            color: #c62828;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🤖 RAG Q&A System</h1>
+        <p class="subtitle">Ask questions based on your knowledge base</p>
+        
+        <div id="status"></div>
+
+        <div class="input-group">
+            <input 
+                type="text" 
+                id="questionInput" 
+                placeholder="Ask a question..."
+                onkeypress="handleKeyPress(event)"
+            />
+            <button onclick="askQuestion()" id="askButton">Ask</button>
+        </div>
+
+        <div id="loading" class="loading" style="display: none;">
+            <div class="spinner"></div>
+            <div>Thinking...</div>
+        </div>
+
+        <div id="result"></div>
+    </div>
+
+    <script>
+        const API_URL = 'http://localhost:3005';
+
+        // Check server status on load
+        async function checkStatus() {
+            try {
+                const response = await fetch(`${API_URL}/health`);
+                const data = await response.json();
+                
+                document.getElementById('status').innerHTML = `
+                    <span class="status online">
+                        ✓ Server Online | ${data.embeddings.count} chunks loaded
+                    </span>
+                `;
+            } catch (error) {
+                document.getElementById('status').innerHTML = `
+                    <span class="status offline">
+                        ✗ Server Offline - Make sure the API is running
+                    </span>
+                `;
+            }
+        }
+
+        async function askQuestion() {
+            const question = document.getElementById('questionInput').value.trim();
+            
+            if (!question) {
+                alert('Please enter a question');
+                return;
+            }
+
+            const button = document.getElementById('askButton');
+            const loading = document.getElementById('loading');
+            const result = document.getElementById('result');
+
+            // Show loading state
+            button.disabled = true;
+            loading.style.display = 'block';
+            result.innerHTML = '';
+
+            try {
+                const response = await fetch(`${API_URL}/api/ask`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        question: question,
+                        topK: 3
+                    })
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    displayAnswer(data);
+                } else {
+                    displayError(data.message || 'An error occurred');
+                }
+            } catch (error) {
+                displayError('Failed to connect to the server. Make sure the API is running on ' + API_URL);
+            } finally {
+                button.disabled = false;
+                loading.style.display = 'none';
+            }
+        }
+
+        function displayAnswer(data) {
+            const result = document.getElementById('result');
+            
+            // Confidence badge color
+            const confidenceColor = data.confidence >= 0.7 ? '#4caf50' : 
+                                   data.confidence >= 0.5 ? '#ff9800' : '#f44336';
+            
+            const confidenceBadge = `
+                <div style="display: inline-block; background: ${confidenceColor}; color: white; 
+                            padding: 5px 15px; border-radius: 20px; font-size: 0.9em; 
+                            font-weight: 600; margin-bottom: 15px;">
+                    🎯 Confidence: ${(data.confidence * 100).toFixed(1)}% (${data.quality.toUpperCase()})
+                </div>
+            `;
+            
+            const sourcesHTML = data.sources.map(source => `
+                <div class="source-item">
+                    <div class="similarity-score">Similarity: ${(source.similarity * 100).toFixed(1)}%</div>
+                    <div style="font-size: 0.85em; color: #888; margin-bottom: 5px;">
+                        📄 ${source.document} (${source.documentType.toUpperCase()})
+                    </div>
+                    <div class="source-text">${escapeHtml(source.text)}</div>
+                </div>
+            `).join('');
+
+            result.innerHTML = `
+                <div class="answer-section">
+                    <h2>💬 Answer</h2>
+                    ${confidenceBadge}
+                    <div class="answer-text">${escapeHtml(data.answer)}</div>
+                    
+                    <div class="sources">
+                        <h3>📚 Sources (${data.sources.length})</h3>
+                        ${sourcesHTML}
+                    </div>
+
+                    <div class="metadata">
+                        ⏱️ ${data.metadata.responseTime} | 
+                        🤖 ${data.metadata.model} | 
+                        📊 ${data.metadata.chunksSearched} chunks searched | 
+                        🎯 Avg similarity: ${(data.metadata.avgSimilarity * 100).toFixed(1)}%
+                        ${data.metadata.autoSelectedTopK ? ' | 🔧 Auto-optimized' : ''}
+                    </div>
+                </div>
+            `;
+        }
+
+        function displayError(message) {
+            const result = document.getElementById('result');
+            result.innerHTML = `
+                <div class="answer-section error">
+                    <h2>❌ Error</h2>
+                    <div class="answer-text">${escapeHtml(message)}</div>
+                </div>
+            `;
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function handleKeyPress(event) {
+            if (event.key === 'Enter') {
+                askQuestion();
+            }
+        }
+
+        // Check status on page load
+        checkStatus();
+    </script>
+</body>
+</html>
+
